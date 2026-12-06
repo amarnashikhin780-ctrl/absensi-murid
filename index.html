@@ -122,15 +122,24 @@
   <section id="tab-atur" hidden>
     <div class="card"><h2>Data Saat Ini</h2>
       <div class="stat" id="setCounts"><div>Memuat…</div></div>
-      <div class="empty">Sebaiknya export rekap dulu di tab Rekap sebelum reset, kalau datanya masih diperlukan.</div>
+      <div class="empty">Sebaiknya export rekap dulu di tab Rekap sebelum menghapus data, kalau datanya masih diperlukan.</div>
     </div>
-    <div class="card"><h2>Reset Data Absensi</h2>
-      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>semua catatan absensi</b> (semua kelas, semua tanggal). Daftar kelas dan jamaah <b>tidak</b> ikut terhapus — cocok untuk memulai semester/periode baru.</p>
-      <button class="btn danger" id="resetAbs">🗑 Reset Data Absensi</button>
-    </div>
-    <div class="card" style="border-color:#f3c2c2"><h2>Kembali ke Pengaturan Awal</h2>
-      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>seluruh data</b>: semua kelas, semua jamaah, dan semua absensi. Aplikasi kembali kosong seperti pertama kali dibuat. Tindakan ini <b>tidak bisa dibatalkan</b>.</p>
-      <button class="btn danger" id="resetAll" style="background:#dc2626;color:#fff;border-color:#dc2626">⚠ Reset Total — Hapus Semua Data</button>
+    <div class="card"><h2>Hapus Data Absensi</h2>
+      <p style="font-size:14px;margin-bottom:6px">Pilih bagian yang mau dihapus. Daftar kelas dan jamaah <b>tidak</b> ikut terhapus; nama kegiatan pada tanggal yang dipilih juga ikut terhapus.</p>
+      <label>Kelas</label><select id="delAbsClass"></select>
+      <label>Hapus untuk</label>
+      <select id="delAbsMode">
+        <option value="tanggal">Satu tanggal tertentu</option>
+        <option value="rentang">Rentang tanggal</option>
+        <option value="semua">Semua tanggal</option>
+      </select>
+      <div id="delDateWrap"><label>Tanggal</label><input type="date" id="delAbsDate"></div>
+      <div id="delRangeWrap" hidden>
+        <div class="row"><div><label>Dari tanggal</label><input type="date" id="delAbsFrom"></div>
+        <div><label>Sampai tanggal</label><input type="date" id="delAbsTo"></div></div>
+      </div>
+      <div style="height:10px"></div>
+      <button class="btn danger" id="delAbsBtn">🗑 Hapus Absensi Terpilih</button>
     </div>
   </section>
 </main>
@@ -238,6 +247,8 @@ function renderClasses(){
     : `<div class="empty">Belum ada kelas. Tambah kelas pertama di atas.</div>`;
   const opts = classes.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("");
   ["muridClass","absClass","recClass"].forEach(id => { const s=$(id); const v=s.value; s.innerHTML=opts; if(v) s.value=v; });
+  const dc = $("delAbsClass");
+  if(dc){ const v = dc.value; dc.innerHTML = '<option value="">Semua Kelas</option>' + opts; dc.value = v || ""; }
 }
 async function loadClasses(){
   if(navigator.onLine){
@@ -597,37 +608,54 @@ async function loadCounts(){
     $("setCounts").innerHTML = `<div>Kelas<br><b>${c}</b></div><div>Jamaah<br><b>${s}</b></div><div>Catatan absensi<br><b>${a}</b></div>`;
   }catch(e){ $("setCounts").innerHTML = `<div>Gagal memuat jumlah data.</div>`; }
 }
-$("resetAbs").onclick = async () => {
-  if(!navigator.onLine){ msg("Reset hanya bisa dilakukan saat online."); return; }
-  const a = await countRows("attendance").catch(()=>0);
-  if(!a){ msg("Belum ada data absensi yang bisa direset."); return; }
-  if(!confirm(`Hapus SEMUA catatan absensi (${a} catatan, semua kelas & tanggal)?\n\nDaftar kelas dan jamaah tetap aman. Tindakan ini tidak bisa dibatalkan.`)) return;
-  if(!confirm("Sekali lagi — yakin hapus semua catatan absensi?")) return;
+$("delAbsMode").onchange = () => {
+  const m = $("delAbsMode").value;
+  $("delDateWrap").hidden = m !== "tanggal";
+  $("delRangeWrap").hidden = m !== "rentang";
+};
+$("delAbsBtn").onclick = async () => {
+  if(!navigator.onLine){ msg("Penghapusan hanya bisa dilakukan saat online."); return; }
+  const cid = $("delAbsClass").value;
+  const mode = $("delAbsMode").value;
+  let dateParts = [], label = "semua tanggal", inScope = () => true;
+  if(mode === "tanggal"){
+    const d = $("delAbsDate").value;
+    if(!d){ msg("Pilih tanggal dulu."); return; }
+    dateParts = ["date=eq."+d]; label = "tanggal " + fmtD(d); inScope = x => x === d;
+  } else if(mode === "rentang"){
+    const f = $("delAbsFrom").value, t = $("delAbsTo").value;
+    if(!f || !t){ msg("Pilih tanggal dari & sampai dulu."); return; }
+    if(f > t){ msg("Tanggal dari tidak boleh setelah tanggal sampai."); return; }
+    dateParts = ["date=gte."+f, "date=lte."+t]; label = "rentang " + fmtD(f) + " s/d " + fmtD(t); inScope = x => x >= f && x <= t;
+  }
+  const className = cid ? ((classes.find(c=>c.id===cid)||{}).name || "") : "Semua Kelas";
   try{
-    await api("attendance?"+ALL, {method:"DELETE"});
-    try{ await api("sessions?"+ALL, {method:"DELETE"}); }catch(e){}
-    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>localStorage.removeItem(k));
-    queue = queue.filter(op=>op.type!=="attendance"); saveQueue();
+    let attParts;
+    if(cid){
+      const st = studentsCache[cid] || await loadStudents(cid);
+      if(!st.length){ msg("Kelas ini belum punya jamaah."); return; }
+      attParts = ["student_id=in.(" + st.map(x=>x.id).join(",") + ")", ...dateParts];
+    } else attParts = [ALL, ...dateParts];
+    const found = await api("attendance?select=id&" + attParts.join("&"));
+    const n = (found || []).length;
+    if(!n){ msg("Tidak ada catatan absensi pada pilihan itu (" + className + ", " + label + ")."); return; }
+    if(!confirm(`Hapus ${n} catatan absensi?\n\nKelas: ${className}\nLingkup: ${label}\n\nNama kegiatan pada tanggal terkait juga ikut terhapus. Tindakan ini tidak bisa dibatalkan.`)) return;
+    if(!cid && mode === "semua"){
+      if(!confirm("Ini akan menghapus SEMUA data absensi dari SEMUA kelas. Sekali lagi — yakin?")) return;
+    }
+    await api("attendance?" + attParts.join("&"), {method:"DELETE"});
+    const sesParts = [cid ? "class_id=eq."+cid : ALL, ...dateParts];
+    try{ await api("sessions?" + sesParts.join("&"), {method:"DELETE"}); }catch(e){}
+    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>{
+      const rest = k.slice("abs_snap_".length); const idx = rest.lastIndexOf("_");
+      const kcid = rest.slice(0,idx), kdate = rest.slice(idx+1);
+      if((!cid || kcid === cid) && inScope(kdate)) localStorage.removeItem(k);
+    });
+    queue = queue.filter(op => !(op.type === "attendance" && (!cid || op.classId === cid) && inScope(op.date)));
+    saveQueue();
     recapData = null; $("recapCard").hidden = true;
     await loadCounts();
-    msg("Semua data absensi sudah direset. Kelas & jamaah tetap ada.", 1);
-  }catch(e){ msg(e.message); }
-};
-$("resetAll").onclick = async () => {
-  if(!navigator.onLine){ msg("Reset hanya bisa dilakukan saat online."); return; }
-  if(!confirm("Reset TOTAL akan menghapus semua kelas, jamaah, dan absensi — aplikasi kembali kosong seperti awal.\n\nYakin lanjut?")) return;
-  const t = prompt('Ketik RESET (huruf besar semua) untuk konfirmasi terakhir:');
-  if(t !== "RESET"){ if(t !== null) msg("Reset dibatalkan — ketikan tidak cocok."); return; }
-  try{
-    await api("attendance?"+ALL, {method:"DELETE"});
-    try{ await api("sessions?"+ALL, {method:"DELETE"}); }catch(e){}
-    await api("students?"+ALL, {method:"DELETE"});
-    await api("classes?"+ALL, {method:"DELETE"});
-    studentsCache = {}; absState = {}; recapData = null; $("recapCard").hidden = true;
-    cache = {classes:[], students:{}}; saveCache(); queue = []; saveQueue();
-    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>localStorage.removeItem(k));
-    await loadClasses(); await loadCounts();
-    msg("Reset total selesai. Aplikasi kembali ke pengaturan awal — belum ada kelas & jamaah.", 1);
+    msg(`Selesai — ${n} catatan absensi terhapus (${className}, ${label}).`, 1);
   }catch(e){ msg(e.message); }
 };
 
@@ -643,6 +671,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   if(SUPABASE_URL.includes("__")){ msg("Aplikasi belum terhubung ke database (konfigurasi belum diisi)."); return; }
   $("absDate").value = today();
   const now=new Date(); $("recFrom").value = now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-01"; $("recTo").value = today();
+  $("delAbsDate").value = today(); $("delAbsFrom").value = $("recFrom").value; $("delAbsTo").value = today();
   try{ await loadClasses(); }catch(e){ msg("Gagal memuat data: "+e.message); }
   updateNetUI();
   if(queue.length) syncQueue();
