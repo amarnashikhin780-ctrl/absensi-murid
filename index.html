@@ -109,8 +109,11 @@
       <div class="stat" id="recapStat"></div>
       <div class="scrollx"><table id="recapTable"></table></div>
       <div style="height:10px"></div>
-      <div class="row"><button class="btn ghost" id="expRecap">⬇ Export Rekap (CSV)</button>
-      <button class="btn ghost" id="expMatrix">⬇ Export Matriks Harian (CSV)</button></div>
+      <div class="row"><button class="btn" id="expExcel">⬇ Export Excel (.xlsx)</button>
+      <button class="btn" id="expPdf" style="background:#2563eb">⬇ Export PDF</button></div>
+      <div style="height:8px"></div>
+      <div class="row"><button class="btn ghost" id="expRecap">Export Rekap (CSV)</button>
+      <button class="btn ghost" id="expMatrix">Export Matriks Harian (CSV)</button></div>
     </div>
   </section>
 
@@ -131,6 +134,7 @@
 </main>
 <footer>Absensi Murid — data tersimpan terpusat di database online. Siapa pun yang punya link ini bisa membuka &amp; mengisi.</footer>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const SUPABASE_URL = "https://jhyvufaywmtnxmaygecl.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_7XYhmvTQhKOfhQoybCry5Q_54_EGtKz";
@@ -253,6 +257,68 @@ $("expMatrix").onclick = () => { if(!recapData) return; const {st,recs,from,to,c
   let csv="Nama;NIS;"+dates.join(";")+"\n";
   st.forEach(s=>{ csv+=`${s.name};${s.nis||""};`+dates.map(d=>map[s.id+"|"+d]||"-").join(";")+"\n"; });
   dl(`matriks_${className}_${from}_${to}.csv`, csv); };
+function fmtD(d){ const [y,m,dd]=d.split("-"); return `${dd}/${m}/${y}`; }
+function recapRows(){
+  const {st,recs} = recapData;
+  const per={}; st.forEach(s=>per[s.id]={hadir:0,izin:0,sakit:0,alpa:0}); recs.forEach(r=>per[r.student_id][r.status]++);
+  return st.map((s,i)=>{ const p=per[s.id]; const t=p.hadir+p.izin+p.sakit+p.alpa;
+    return {no:i+1, name:s.name, nis:s.nis||"", ...p, total:t, pct: t? Math.round(p.hadir/t*100):0}; });
+}
+$("expExcel").onclick = () => { if(!recapData) return;
+  if(typeof XLSX==="undefined"){ msg("Library Excel gagal dimuat — cek koneksi internet lalu refresh halaman."); return; }
+  const {recs,from,to,className}=recapData;
+  const rows = recapRows();
+  const tot = rows.reduce((a,r)=>({hadir:a.hadir+r.hadir,izin:a.izin+r.izin,sakit:a.sakit+r.sakit,alpa:a.alpa+r.alpa}),{hadir:0,izin:0,sakit:0,alpa:0});
+  const tt = tot.hadir+tot.izin+tot.sakit+tot.alpa;
+  const ws1 = XLSX.utils.aoa_to_sheet([
+    ["REKAP KEHADIRAN MURID"],["Kelas",className],["Periode",fmtD(from)+" s/d "+fmtD(to)],[],
+    ["No","Nama","NIS","Hadir","Izin","Sakit","Alpa","Total","% Hadir"],
+    ...rows.map(r=>[r.no,r.name,r.nis,r.hadir,r.izin,r.sakit,r.alpa,r.total,r.pct+"%"]),
+    ["","TOTAL","",tot.hadir,tot.izin,tot.sakit,tot.alpa,tt, tt? Math.round(tot.hadir/tt*100)+"%":"0%"]
+  ]);
+  ws1["!cols"]=[{wch:4},{wch:26},{wch:12},{wch:7},{wch:7},{wch:7},{wch:7},{wch:7},{wch:9}];
+  const dates=[...new Set(recs.map(r=>r.date))].sort(); const map={}; recs.forEach(r=>map[r.student_id+"|"+r.date]=r.status[0].toUpperCase());
+  const ws2 = XLSX.utils.aoa_to_sheet([
+    ["MATRIKS KEHADIRAN HARIAN"],["Kelas",className],["Periode",fmtD(from)+" s/d "+fmtD(to)],
+    ["Keterangan","H = Hadir, I = Izin, S = Sakit, A = Alpa, - = belum dicatat"],[],
+    ["No","Nama","NIS",...dates.map(fmtD)],
+    ...recapData.st.map((s,i)=>[i+1,s.name,s.nis||"",...dates.map(d=>map[s.id+"|"+d]||"-")])
+  ]);
+  ws2["!cols"]=[{wch:4},{wch:26},{wch:12},...dates.map(()=>({wch:10}))];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws1, "Rekap");
+  XLSX.utils.book_append_sheet(wb, ws2, "Matriks Harian");
+  XLSX.writeFile(wb, `rekap_${className}_${from}_${to}.xlsx`);
+  msg("File Excel terunduh — berisi sheet Rekap + Matriks Harian.",1);
+};
+$("expPdf").onclick = () => { if(!recapData) return;
+  const {recs,from,to,className}=recapData;
+  const rows = recapRows();
+  const tot = rows.reduce((a,r)=>({hadir:a.hadir+r.hadir,izin:a.izin+r.izin,sakit:a.sakit+r.sakit,alpa:a.alpa+r.alpa}),{hadir:0,izin:0,sakit:0,alpa:0});
+  const tt = tot.hadir+tot.izin+tot.sakit+tot.alpa;
+  const dates=[...new Set(recs.map(r=>r.date))].sort(); const map={}; recs.forEach(r=>map[r.student_id+"|"+r.date]=r.status[0].toUpperCase());
+  const now = new Date(); const tglCetak = now.getDate()+"/"+(now.getMonth()+1)+"/"+now.getFullYear();
+  const w = window.open("", "_blank");
+  if(!w){ msg("Popup diblokir browser — izinkan popup untuk situs ini agar PDF bisa dibuat."); return; }
+  w.document.write(`<!DOCTYPE html><html lang="id"><head><meta charset="UTF-8"><title>Rekap Kehadiran ${esc(className)}</title>
+  <style>body{font-family:Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0 0 2px}h2{font-size:15px;margin:22px 0 6px}
+  .sub{font-size:13px;color:#444;margin-bottom:4px}table{border-collapse:collapse;width:100%;font-size:12px}
+  th,td{border:1px solid #999;padding:5px 6px;text-align:center}th{background:#e8f0e9}td.l,th.l{text-align:left}
+  tfoot td{font-weight:bold;background:#f2f2f2}.ttd{margin-top:36px;width:220px;margin-left:auto;text-align:center;font-size:13px}
+  @media print{body{margin:10px}@page{size:landscape;margin:12mm}}</style></head><body>
+  <h1>Rekap Kehadiran Murid</h1>
+  <div class="sub">Kelas: <b>${esc(className)}</b> &nbsp;•&nbsp; Periode: ${fmtD(from)} s/d ${fmtD(to)}</div>
+  <table><thead><tr><th>No</th><th class="l">Nama</th><th>NIS</th><th>Hadir</th><th>Izin</th><th>Sakit</th><th>Alpa</th><th>Total</th><th>% Hadir</th></tr></thead>
+  <tbody>${rows.map(r=>`<tr><td>${r.no}</td><td class="l">${esc(r.name)}</td><td>${esc(r.nis)}</td><td>${r.hadir}</td><td>${r.izin}</td><td>${r.sakit}</td><td>${r.alpa}</td><td>${r.total}</td><td>${r.pct}%</td></tr>`).join("")}</tbody>
+  <tfoot><tr><td colspan="3">TOTAL</td><td>${tot.hadir}</td><td>${tot.izin}</td><td>${tot.sakit}</td><td>${tot.alpa}</td><td>${tt}</td><td>${tt?Math.round(tot.hadir/tt*100):0}%</td></tr></tfoot></table>
+  <h2>Matriks Harian</h2>
+  <div class="sub">H = Hadir • I = Izin • S = Sakit • A = Alpa • - = belum dicatat</div>
+  <table><thead><tr><th>No</th><th class="l">Nama</th>${dates.map(d=>`<th>${fmtD(d)}</th>`).join("")}</tr></thead>
+  <tbody>${recapData.st.map((s,i)=>`<tr><td>${i+1}</td><td class="l">${esc(s.name)}</td>${dates.map(d=>`<td>${map[s.id+"|"+d]||"-"}</td>`).join("")}</tr>`).join("")}</tbody></table>
+  <div class="ttd"><p>Dicetak tanggal ${tglCetak}</p><p>Guru Kelas,</p><br><br><br><p>( ............................ )</p></div>
+  <script>window.onload=()=>setTimeout(()=>window.print(),300);<\/script></body></html>`);
+  w.document.close();
+};
 
 /* ---------- Pengaturan / Reset ---------- */
 const ALL = "id=neq.00000000-0000-0000-0000-000000000000";
