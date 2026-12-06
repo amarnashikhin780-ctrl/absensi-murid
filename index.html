@@ -56,7 +56,7 @@
 </style>
 </head>
 <body>
-<header><h1>📋 Absensi Jamaah</h1><p>Absensi harian, rekap &amp; export — data terpusat, bisa dibuka dari perangkat mana pun.</p></header>
+<header><h1>📋 Absensi Jamaah</h1><p>Absensi harian, rekap &amp; export — data terpusat, bisa dibuka dari perangkat mana pun.</p><span id="netPill" style="display:inline-block;margin-top:6px;padding:3px 10px;border-radius:999px;font-size:12px;background:rgba(255,255,255,.18)"></span></header>
 <nav>
   <button data-tab="kelas" class="on">Kelas</button>
   <button data-tab="murid">Jamaah</button>
@@ -134,7 +134,7 @@
     </div>
   </section>
 </main>
-<footer>Absensi Jamaah — data tersimpan terpusat di database online. Siapa pun yang punya link ini bisa membuka &amp; mengisi.</footer>
+<footer>Absensi Jamaah — data tersimpan terpusat di database online. Bisa dipakai offline: perubahan tersimpan di perangkat dan tersinkron otomatis saat internet kembali.</footer>
 
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
@@ -144,6 +144,81 @@ const H = {apikey: SUPABASE_ANON_KEY, Authorization: "Bearer " + SUPABASE_ANON_K
 const $ = id => document.getElementById(id);
 const STATUSES = [["hadir","Hadir"],["izin","Izin"],["sakit","Sakit"],["alpa","Alpa"]];
 let classes = [], studentsCache = {}, absState = {}, recapData = null;
+/* ---------- Offline: cache lokal + antrean sinkronisasi ---------- */
+const LS = { get(k,d){ try{ const v=localStorage.getItem(k); return v? JSON.parse(v) : d; }catch(e){ return d; } },
+             set(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} } };
+let cache = LS.get("abs_cache_v1", {classes:[], students:{}});
+let queue = LS.get("abs_queue_v1", []);
+const saveCache = () => LS.set("abs_cache_v1", cache);
+const saveQueue = () => { LS.set("abs_queue_v1", queue); updateNetUI(); };
+const isTmp = id => String(id).startsWith("tmp-");
+const tmpId = () => "tmp-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2,7);
+const snapKey = (cid,date) => "abs_snap_" + cid + "_" + date;
+const getSnap = (cid,date) => LS.get(snapKey(cid,date), null);
+const setSnap = (cid,date,data) => LS.set(snapKey(cid,date), data);
+function updateNetUI(){
+  const pill = $("netPill"); if(!pill) return;
+  const q = queue.length;
+  if(navigator.onLine){ pill.textContent = "🟢 Online" + (q? " • ⏳ "+q+" menunggu sinkron" : ""); pill.style.background = "rgba(255,255,255,.18)"; }
+  else { pill.textContent = "🔴 Offline — tersimpan di perangkat" + (q? " • ⏳ "+q+" menunggu sinkron" : ""); pill.style.background = "#8f1d1d"; }
+}
+function remapSnapshots(idMap){
+  Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>{
+    const rest = k.slice("abs_snap_".length); const idx = rest.lastIndexOf("_");
+    const cid = rest.slice(0,idx), date = rest.slice(idx+1);
+    const snap = LS.get(k, null); if(!snap) return;
+    const records = {};
+    Object.entries(snap.records||{}).forEach(([sid,v])=>{ records[idMap[sid]||sid]=v; });
+    localStorage.removeItem(k);
+    LS.set(snapKey(idMap[cid]||cid, date), {records, kegiatan: snap.kegiatan||""});
+  });
+}
+let syncing = false;
+async function syncQueue(){
+  updateNetUI();
+  if(syncing || !queue.length || !navigator.onLine) return;
+  syncing = true;
+  const idMap = {};
+  const remap = v => (typeof v==="string" && idMap[v]) ? idMap[v] : v;
+  let processed = 0;
+  try{
+    while(queue.length){
+      const op = queue[0];
+      if(op.type==="addClass"){
+        const r = await api("classes",{method:"POST",headers:{...H,Prefer:"return=representation"},body:JSON.stringify({name:op.name})});
+        if(r && r[0]) idMap[op.tempId]=r[0].id;
+      } else if(op.type==="renameClass"){
+        await api("classes?id=eq."+remap(op.id),{method:"PATCH",body:JSON.stringify({name:op.name})});
+      } else if(op.type==="delClass"){
+        await api("classes?id=eq."+remap(op.id),{method:"DELETE"});
+      } else if(op.type==="addStudent"){
+        const r = await api("students",{method:"POST",headers:{...H,Prefer:"return=representation"},body:JSON.stringify({class_id:remap(op.classId),name:op.name,nis:op.nis})});
+        if(r && r[0]) idMap[op.tempId]=r[0].id;
+      } else if(op.type==="bulkStudents"){
+        const rows = op.rows.map(x=>({class_id:remap(op.classId),name:x.name,nis:x.nis}));
+        const r = await api("students",{method:"POST",headers:{...H,Prefer:"return=representation"},body:JSON.stringify(rows)});
+        if(r) op.rows.forEach((x,i)=>{ if(r[i]) idMap[x.tempId]=r[i].id; });
+      } else if(op.type==="delStudent"){
+        await api("students?id=eq."+remap(op.id),{method:"DELETE"});
+      } else if(op.type==="attendance"){
+        const rows = op.rows.map(x=>({...x, student_id:remap(x.student_id)}));
+        await api("attendance?on_conflict=student_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify(rows)});
+        try{ await api("sessions?on_conflict=class_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify({class_id:remap(op.classId),date:op.date,kegiatan:op.kegiatan})}); }catch(e){}
+      }
+      queue.shift(); processed++; saveQueue();
+    }
+    if(Object.keys(idMap).length){
+      remapSnapshots(idMap);
+      const ns = {};
+      Object.entries(cache.students).forEach(([cid,list])=>{ ns[idMap[cid]||cid] = list.map(x=>({...x, id:idMap[x.id]||x.id, class_id:idMap[x.class_id]||x.class_id})); });
+      cache.students = ns; studentsCache = {}; saveCache();
+    }
+    await loadClasses();
+    if(processed) msg("Perubahan offline sudah tersinkron ke server.",1);
+  }catch(e){ /* antrean dipertahankan, dicoba lagi saat online berikutnya */ }
+  syncing = false; updateNetUI();
+}
+
 
 function msg(text, ok){ const m=$("msg"); m.textContent=text; m.className="msg "+(ok?"ok":"err"); setTimeout(()=>{m.className="msg"},4000); }
 async function api(path, opts={}){
@@ -155,8 +230,7 @@ const esc = s => String(s??"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;"
 function today(){ const d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
 
 /* ---------- Kelas ---------- */
-async function loadClasses(){
-  classes = await api("classes?select=*&order=created_at.asc");
+function renderClasses(){
   $("classList").innerHTML = classes.length ? classes.map(c =>
     `<div class="item"><div class="nm">${esc(c.name)}</div>
      <button class="btn ghost small" onclick="renameClass('${c.id}')">Ganti Nama</button>
@@ -165,34 +239,78 @@ async function loadClasses(){
   const opts = classes.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join("");
   ["muridClass","absClass","recClass"].forEach(id => { const s=$(id); const v=s.value; s.innerHTML=opts; if(v) s.value=v; });
 }
+async function loadClasses(){
+  if(navigator.onLine){
+    try{ classes = await api("classes?select=*&order=created_at.asc"); cache.classes = classes; saveCache(); }
+    catch(e){ classes = cache.classes || []; }
+  } else classes = cache.classes || [];
+  renderClasses();
+}
 $("addClass").onclick = async () => { const n=$("newClass").value.trim(); if(!n) return;
+  if(!navigator.onLine){
+    const t = tmpId();
+    classes.push({id:t, name:n}); cache.classes = classes; saveCache();
+    queue.push({type:"addClass", tempId:t, name:n}); saveQueue();
+    $("newClass").value=""; renderClasses(); msg("Offline — kelas disimpan di perangkat, akan tersinkron saat online.",1); return;
+  }
   try{ await api("classes",{method:"POST",body:JSON.stringify({name:n})}); $("newClass").value=""; await loadClasses(); msg("Kelas ditambahkan.",1);}catch(e){ msg(e.message);} };
 async function renameClass(id){ const c=classes.find(x=>x.id===id); const n=prompt("Nama kelas baru:", c.name); if(!n||!n.trim()) return;
+  if(!navigator.onLine){
+    c.name = n.trim(); cache.classes = classes; saveCache();
+    queue.push({type:"renameClass", id, name:n.trim()}); saveQueue();
+    renderClasses(); msg("Offline — nama kelas diganti di perangkat, akan tersinkron saat online.",1); return;
+  }
   try{ await api("classes?id=eq."+id,{method:"PATCH",body:JSON.stringify({name:n.trim()})}); await loadClasses(); msg("Nama kelas diganti.",1);}catch(e){ msg(e.message);} }
 async function delClass(id){ const c=classes.find(x=>x.id===id);
   if(!confirm(`Hapus kelas "${c.name}" beserta semua jamaah & absensinya?`)) return;
-  try{ await api("classes?id=eq."+id,{method:"DELETE"}); delete studentsCache[id]; await loadClasses(); msg("Kelas dihapus.",1);}catch(e){ msg(e.message);} }
+  if(!navigator.onLine){
+    if(isTmp(id)){
+      queue = queue.filter(op => !((op.type==="addClass" && op.tempId===id) || op.classId===id));
+      Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_"+id+"_")).forEach(k=>localStorage.removeItem(k));
+    } else queue.push({type:"delClass", id});
+    classes = classes.filter(x=>x.id!==id); cache.classes = classes;
+    delete cache.students[id]; delete studentsCache[id];
+    saveCache(); saveQueue(); renderClasses(); msg("Offline — kelas dihapus di perangkat, akan tersinkron saat online.",1); return;
+  }
+  try{ await api("classes?id=eq."+id,{method:"DELETE"}); delete studentsCache[id]; delete cache.students[id]; saveCache();
+    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_"+id+"_")).forEach(k=>localStorage.removeItem(k));
+    await loadClasses(); msg("Kelas dihapus.",1);}catch(e){ msg(e.message);} }
 
 /* ---------- Murid ---------- */
 const normName = s => String(s||"").trim().toLowerCase().replace(/\s+/g," ");
 function dupNames(list){ const c={}; list.forEach(x=>{ const k=normName(x.name); c[k]=(c[k]||0)+1; });
   return new Set(Object.keys(c).filter(k=>c[k]>1)); }
-async function loadStudents(classId){
-  if(!classId){ $("stuList").innerHTML=`<div class="empty">Buat kelas dulu di tab Kelas.</div>`; return []; }
-  const st = await api(`students?class_id=eq.${classId}&select=*&order=name.asc`);
+function renderStudents(classId, st){
   studentsCache[classId]=st;
   const dups = dupNames(st);
   $("stuList").innerHTML = st.length ? st.map(s =>
     `<div class="item"><div class="nm">${esc(s.name)}${dups.has(normName(s.name))? '<span class="dupbadge">⚠ nama ganda</span>' : ""}<div class="sub">${s.nis? "NIS "+esc(s.nis) : ""}</div></div>
      <button class="btn danger small" onclick="delStudent('${s.id}')">Hapus</button></div>`).join("")
     : `<div class="empty">Belum ada jamaah di kelas ini.</div>`;
-  return st;
+}
+async function loadStudents(classId){
+  if(!classId){ $("stuList").innerHTML=`<div class="empty">Buat kelas dulu di tab Kelas.</div>`; return []; }
+  if(navigator.onLine){
+    try{ const st = await api(`students?class_id=eq.${classId}&select=*&order=name.asc`);
+      cache.students[classId]=st; saveCache(); renderStudents(classId, st); return st; }catch(e){}
+  }
+  const st = cache.students[classId] || studentsCache[classId] || [];
+  renderStudents(classId, st); return st;
 }
 $("muridClass").onchange = () => loadStudents($("muridClass").value);
 $("addStu").onclick = async () => { const cid=$("muridClass").value; const n=$("stuName").value.trim(); if(!cid||!n) return;
   const existing = studentsCache[cid] || await loadStudents(cid);
   if(existing.some(s=>normName(s.name)===normName(n))){
     if(!confirm(`⚠ Peringatan nama ganda!\n\nSudah ada jamaah bernama "${n}" di kelas ini.\n\nKalau memang orang yang berbeda, sebaiknya bedakan namanya (mis. tambahkan nama ayah atau alamat) supaya tidak tertukar saat absensi dan rekap.\n\nTetap tambahkan juga?`)) return;
+  }
+  if(!navigator.onLine){
+    const t = tmpId(); const nis = $("stuNis").value.trim()||null;
+    const list = (cache.students[cid]||[]).slice(); list.push({id:t, class_id:cid, name:n, nis});
+    list.sort((a,b)=>a.name.localeCompare(b.name));
+    cache.students[cid]=list; saveCache();
+    queue.push({type:"addStudent", tempId:t, classId:cid, name:n, nis}); saveQueue();
+    $("stuName").value=""; $("stuNis").value=""; renderStudents(cid, list);
+    msg("Offline — jamaah disimpan di perangkat, akan tersinkron saat online.",1); return;
   }
   try{ await api("students",{method:"POST",body:JSON.stringify({class_id:cid,name:n,nis:$("stuNis").value.trim()||null})});
   $("stuName").value=""; $("stuNis").value=""; await loadStudents(cid); msg("Jamaah ditambahkan.",1);}catch(e){ msg(e.message);} };
@@ -205,23 +323,62 @@ $("addBulk").onclick = async () => { const cid=$("muridClass").value; if(!cid) r
   if(dupList.length){
     if(!confirm(`⚠ Peringatan nama ganda!\n\nNama berikut sudah ada di kelas ini atau muncul lebih dari sekali dalam daftar:\n• ${dupList.slice(0,8).join("\n• ")}${dupList.length>8? "\n• …dan "+(dupList.length-8)+" nama lain" : ""}\n\nTetap tambahkan semua?`)) return;
   }
+  if(!navigator.onLine){
+    const newRows = rows.map(r=>({tempId:tmpId(), name:r.name, nis:r.nis}));
+    const list = (cache.students[cid]||[]).slice();
+    newRows.forEach(r=>list.push({id:r.tempId, class_id:cid, name:r.name, nis:r.nis}));
+    list.sort((a,b)=>a.name.localeCompare(b.name));
+    cache.students[cid]=list; saveCache();
+    queue.push({type:"bulkStudents", classId:cid, rows:newRows}); saveQueue();
+    $("bulkNames").value=""; renderStudents(cid, list);
+    msg("Offline — "+rows.length+" jamaah disimpan di perangkat, akan tersinkron saat online.",1); return;
+  }
   try{ await api("students",{method:"POST",body:JSON.stringify(rows)}); $("bulkNames").value=""; await loadStudents(cid); msg(rows.length+" jamaah ditambahkan.",1);}catch(e){ msg(e.message);} };
 async function delStudent(id){ if(!confirm("Hapus jamaah ini beserta riwayat absensinya?")) return;
-  try{ await api("students?id=eq."+id,{method:"DELETE"}); await loadStudents($("muridClass").value); msg("Jamaah dihapus.",1);}catch(e){ msg(e.message);} }
+  const cidNow = $("muridClass").value;
+  if(!navigator.onLine){
+    if(isTmp(id)){
+      queue = queue.filter(op => {
+        if(op.type==="addStudent" && op.tempId===id) return false;
+        if(op.type==="bulkStudents"){ op.rows = op.rows.filter(r=>r.tempId!==id); return op.rows.length>0; }
+        return true;
+      });
+    } else queue.push({type:"delStudent", id});
+    const list = (cache.students[cidNow]||[]).filter(x=>x.id!==id);
+    cache.students[cidNow]=list; saveCache(); saveQueue();
+    renderStudents(cidNow, list); msg("Offline — jamaah dihapus di perangkat, akan tersinkron saat online.",1); return;
+  }
+  try{ await api("students?id=eq."+id,{method:"DELETE"}); await loadStudents(cidNow); msg("Jamaah dihapus.",1);}catch(e){ msg(e.message);} }
 
 /* ---------- Absensi ---------- */
 async function loadAbsensi(){
   const cid=$("absClass").value, date=$("absDate").value;
   absState={};
   if(!cid||!date){ $("absList").innerHTML=`<div class="empty">Pilih kelas dulu.</div>`; $("saveAbs").disabled=true; return; }
-  try{ const ss = await api(`sessions?class_id=eq.${cid}&date=eq.${date}&select=*`);
-    $("absKegiatan").value = (ss && ss[0] && ss[0].kegiatan) || ""; }catch(e){ $("absKegiatan").value=""; }
-  const st = studentsCache[cid] || await (async()=>{ const s=await api(`students?class_id=eq.${cid}&select=*&order=name.asc`); studentsCache[cid]=s; return s; })();
-  if(!st.length){ $("absList").innerHTML=`<div class="empty">Belum ada jamaah di kelas ini — tambah dulu di tab Jamaah.</div>`; $("saveAbs").disabled=true; return; }
-  const ids = st.map(s=>s.id).join(",");
-  const recs = await api(`attendance?student_id=in.(${ids})&date=eq.${date}&select=*`);
-  recs.forEach(r => absState[r.student_id]={status:r.status, note:r.note||""});
-  st.forEach(s => { if(!absState[s.id]) absState[s.id]={status:"hadir", note:""}; });
+  let st = studentsCache[cid] || cache.students[cid] || [];
+  if(navigator.onLine){
+    try{
+      st = await api(`students?class_id=eq.${cid}&select=*&order=name.asc`);
+      studentsCache[cid]=st; cache.students[cid]=st; saveCache();
+      let keg = "";
+      try{ const ss = await api(`sessions?class_id=eq.${cid}&date=eq.${date}&select=*`);
+        keg = (ss && ss[0] && ss[0].kegiatan) || ""; }catch(e){}
+      $("absKegiatan").value = keg;
+      if(!st.length){ $("absList").innerHTML=`<div class="empty">Belum ada jamaah di kelas ini — tambah dulu di tab Jamaah.</div>`; $("saveAbs").disabled=true; return; }
+      const ids = st.map(s=>s.id).join(",");
+      const recs = await api(`attendance?student_id=in.(${ids})&date=eq.${date}&select=*`);
+      recs.forEach(r => absState[r.student_id]={status:r.status, note:r.note||""});
+      st.forEach(x => { if(!absState[x.id]) absState[x.id]={status:"hadir", note:""}; });
+      setSnap(cid, date, {records: JSON.parse(JSON.stringify(absState)), kegiatan: keg});
+      renderAbs(st); $("saveAbs").disabled=false;
+      return;
+    }catch(e){ /* jaringan gagal — lanjut ke data lokal */ }
+  }
+  const snap = getSnap(cid, date);
+  $("absKegiatan").value = (snap && snap.kegiatan) || "";
+  if(!st.length){ $("absList").innerHTML=`<div class="empty">Belum ada data jamaah kelas ini tersimpan di perangkat. Buka sekali saat online supaya bisa dipakai offline.</div>`; $("saveAbs").disabled=true; return; }
+  st.forEach(x => { const r = snap && snap.records && snap.records[x.id];
+    absState[x.id] = r ? {status:r.status, note:r.note||""} : {status:"hadir", note:""}; });
   renderAbs(st); $("saveAbs").disabled=false;
 }
 function renderAbs(st){
@@ -240,23 +397,56 @@ function loadAbsRenderOnly(){ const cid=$("absClass").value; renderAbs(studentsC
 $("allHadir").onclick = () => { Object.keys(absState).forEach(k=>absState[k].status="hadir"); loadAbsRenderOnly(); };
 $("absClass").onchange = loadAbsensi; $("absDate").onchange = loadAbsensi;
 $("saveAbs").onclick = async () => { const date=$("absDate").value, cid=$("absClass").value;
+  const keg = $("absKegiatan").value.trim()||null;
   const rows = Object.entries(absState).map(([sid,a])=>({student_id:sid,date,status:a.status,note:(a.status==="izin"||a.status==="sakit")? (a.note||null) : null}));
-  try{ await api("attendance?on_conflict=student_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify(rows)});
-  try{ await api("sessions?on_conflict=class_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify({class_id:cid,date,kegiatan:$("absKegiatan").value.trim()||null})}); }catch(e){}
-  msg("Absensi tanggal "+date+" tersimpan.",1);}catch(e){ msg(e.message);} };
+  const simpanLokal = pesan => {
+    setSnap(cid, date, {records: JSON.parse(JSON.stringify(absState)), kegiatan: keg||""});
+    queue = queue.filter(op=>!(op.type==="attendance" && op.classId===cid && op.date===date));
+    queue.push({type:"attendance", classId:cid, date, rows, kegiatan:keg});
+    saveQueue(); msg(pesan,1);
+  };
+  if(!navigator.onLine){ simpanLokal("Offline — absensi tersimpan di perangkat ini, akan tersinkron otomatis saat internet kembali."); return; }
+  try{
+    await api("attendance?on_conflict=student_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify(rows)});
+    try{ await api("sessions?on_conflict=class_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify({class_id:cid,date,kegiatan:keg})}); }catch(e){}
+    setSnap(cid, date, {records: JSON.parse(JSON.stringify(absState)), kegiatan: keg||""});
+    msg("Absensi tanggal "+date+" tersimpan.",1);
+  }catch(e){ simpanLokal("Koneksi bermasalah — absensi disimpan di perangkat ini dan akan tersinkron otomatis."); } };
 
 /* ---------- Rekap ---------- */
 $("loadRecap").onclick = async () => {
   const cid=$("recClass").value, from=$("recFrom").value, to=$("recTo").value;
   if(!cid||!from||!to){ msg("Pilih kelas dan rentang tanggal dulu."); return; }
   try{
-    const st = studentsCache[cid] || await (async()=>{ const s=await api(`students?class_id=eq.${cid}&select=*&order=name.asc`); studentsCache[cid]=s; return s; })();
+    let st = studentsCache[cid] || cache.students[cid] || [];
+    if(!st.length && navigator.onLine){
+      try{ st = await api(`students?class_id=eq.${cid}&select=*&order=name.asc`);
+        studentsCache[cid]=st; cache.students[cid]=st; saveCache(); }catch(e){}
+    }
     if(!st.length){ msg("Kelas ini belum punya jamaah."); return; }
-    const ids = st.map(s=>s.id).join(",");
-    const recs = await api(`attendance?student_id=in.(${ids})&date=gte.${from}&date=lte.${to}&select=*&order=date.asc`);
-    let kegMap = {};
-    try{ const ss = await api(`sessions?class_id=eq.${cid}&date=gte.${from}&date=lte.${to}&select=*`);
-      (ss||[]).forEach(s2 => kegMap[s2.date] = s2.kegiatan || ""); }catch(e){}
+    let recs = null, kegMap = {}, offlineMode = !navigator.onLine;
+    if(navigator.onLine){
+      try{
+        const ids = st.map(s=>s.id).join(",");
+        recs = await api(`attendance?student_id=in.(${ids})&date=gte.${from}&date=lte.${to}&select=*&order=date.asc`);
+        try{ const ss = await api(`sessions?class_id=eq.${cid}&date=gte.${from}&date=lte.${to}&select=*`);
+          (ss||[]).forEach(s2 => kegMap[s2.date] = s2.kegiatan || ""); }catch(e){}
+        const byDate = {};
+        recs.forEach(r=>{ (byDate[r.date]=byDate[r.date]||{})[r.student_id]={status:r.status, note:r.note||""}; });
+        Object.entries(byDate).forEach(([d,records])=>setSnap(cid, d, {records, kegiatan: kegMap[d]||""}));
+      }catch(e){ offlineMode = true; }
+    }
+    if(offlineMode){
+      recs = []; kegMap = {};
+      const d1 = new Date(to+"T00:00:00");
+      for(let d = new Date(from+"T00:00:00"); d <= d1; d.setDate(d.getDate()+1)){
+        const ds = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+        const snap = getSnap(cid, ds); if(!snap) continue;
+        kegMap[ds] = snap.kegiatan||"";
+        Object.entries(snap.records||{}).forEach(([sid,v])=>recs.push({student_id:sid, date:ds, status:v.status, note:v.note||""}));
+      }
+      if(!recs.length){ msg("Mode offline: belum ada data tersimpan di perangkat untuk kelas & rentang ini. Sambungkan internet, atau buka tanggalnya di tab Absensi saat online dulu."); return; }
+    }
     recapData = {st, recs, from, to, className:(classes.find(c=>c.id===cid)||{}).name||"", kegMap};
     const per = {}; st.forEach(s=>per[s.id]={hadir:0,izin:0,sakit:0,alpa:0});
     recs.forEach(r=>{ if(per[r.student_id]) per[r.student_id][r.status]++; });
@@ -267,6 +457,7 @@ $("loadRecap").onclick = async () => {
       st.map(s=>{ const p=per[s.id]; const t=p.hadir+p.izin+p.sakit+p.alpa; const pct=t? Math.round(p.hadir/t*100):0;
         return `<tr><td>${esc(s.name)}</td><td>${p.hadir}</td><td>${p.izin}</td><td>${p.sakit}</td><td>${p.alpa}</td><td>${pct}%</td></tr>`; }).join("");
     $("recapCard").hidden=false;
+    if(offlineMode) msg("Menampilkan rekap dari data yang tersimpan di perangkat ini (offline).",1);
   }catch(e){ msg(e.message); }
 };
 function dl(name, text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["\ufeff"+text],{type:"text/csv"})); a.download=name; a.click(); }
@@ -394,12 +585,20 @@ async function countRows(table){
   return isNaN(n) ? 0 : n;
 }
 async function loadCounts(){
+  if(!navigator.onLine){
+    const sTot = Object.values(cache.students).reduce((n,l)=>n+l.length,0);
+    let aTot = 0;
+    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>{ const sn = LS.get(k,null); if(sn && sn.records) aTot += Object.keys(sn.records).length; });
+    $("setCounts").innerHTML = `<div>Kelas<br><b>${classes.length}</b></div><div>Jamaah<br><b>${sTot}</b></div><div>Catatan absensi (di perangkat)<br><b>${aTot}</b></div>`;
+    return;
+  }
   try{
     const [c,s,a] = await Promise.all([countRows("classes"), countRows("students"), countRows("attendance")]);
     $("setCounts").innerHTML = `<div>Kelas<br><b>${c}</b></div><div>Jamaah<br><b>${s}</b></div><div>Catatan absensi<br><b>${a}</b></div>`;
   }catch(e){ $("setCounts").innerHTML = `<div>Gagal memuat jumlah data.</div>`; }
 }
 $("resetAbs").onclick = async () => {
+  if(!navigator.onLine){ msg("Reset hanya bisa dilakukan saat online."); return; }
   const a = await countRows("attendance").catch(()=>0);
   if(!a){ msg("Belum ada data absensi yang bisa direset."); return; }
   if(!confirm(`Hapus SEMUA catatan absensi (${a} catatan, semua kelas & tanggal)?\n\nDaftar kelas dan jamaah tetap aman. Tindakan ini tidak bisa dibatalkan.`)) return;
@@ -407,12 +606,15 @@ $("resetAbs").onclick = async () => {
   try{
     await api("attendance?"+ALL, {method:"DELETE"});
     try{ await api("sessions?"+ALL, {method:"DELETE"}); }catch(e){}
+    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>localStorage.removeItem(k));
+    queue = queue.filter(op=>op.type!=="attendance"); saveQueue();
     recapData = null; $("recapCard").hidden = true;
     await loadCounts();
     msg("Semua data absensi sudah direset. Kelas & jamaah tetap ada.", 1);
   }catch(e){ msg(e.message); }
 };
 $("resetAll").onclick = async () => {
+  if(!navigator.onLine){ msg("Reset hanya bisa dilakukan saat online."); return; }
   if(!confirm("Reset TOTAL akan menghapus semua kelas, jamaah, dan absensi — aplikasi kembali kosong seperti awal.\n\nYakin lanjut?")) return;
   const t = prompt('Ketik RESET (huruf besar semua) untuk konfirmasi terakhir:');
   if(t !== "RESET"){ if(t !== null) msg("Reset dibatalkan — ketikan tidak cocok."); return; }
@@ -422,6 +624,8 @@ $("resetAll").onclick = async () => {
     await api("students?"+ALL, {method:"DELETE"});
     await api("classes?"+ALL, {method:"DELETE"});
     studentsCache = {}; absState = {}; recapData = null; $("recapCard").hidden = true;
+    cache = {classes:[], students:{}}; saveCache(); queue = []; saveQueue();
+    Object.keys(localStorage).filter(k=>k.startsWith("abs_snap_")).forEach(k=>localStorage.removeItem(k));
     await loadClasses(); await loadCounts();
     msg("Reset total selesai. Aplikasi kembali ke pengaturan awal — belum ada kelas & jamaah.", 1);
   }catch(e){ msg(e.message); }
@@ -440,7 +644,12 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   $("absDate").value = today();
   const now=new Date(); $("recFrom").value = now.getFullYear()+"-"+String(now.getMonth()+1).padStart(2,"0")+"-01"; $("recTo").value = today();
   try{ await loadClasses(); }catch(e){ msg("Gagal memuat data: "+e.message); }
+  updateNetUI();
+  if(queue.length) syncQueue();
 })();
+if("serviceWorker" in navigator){ navigator.serviceWorker.register("sw.js").catch(()=>{}); }
+window.addEventListener("online", ()=>{ updateNetUI(); syncQueue(); });
+window.addEventListener("offline", updateNetUI);
 </script>
 </body>
 </html>
