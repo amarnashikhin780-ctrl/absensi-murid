@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Absensi Murid</title>
+<title>Absensi Jamaah</title>
 <style>
   :root{--green:#1d7a4f;--green-d:#145c3a;--bg:#f4f6f4;--card:#fff;--line:#dde4dd;--ink:#1c2420;--mut:#67756b;
   --hadir:#1d7a4f;--izin:#b7791f;--sakit:#2563eb;--alpa:#dc2626}
@@ -55,10 +55,10 @@
 </style>
 </head>
 <body>
-<header><h1>📋 Absensi Murid</h1><p>Absensi harian, rekap &amp; export — data terpusat, bisa dibuka dari perangkat mana pun.</p></header>
+<header><h1>📋 Absensi Jamaah</h1><p>Absensi harian, rekap &amp; export — data terpusat, bisa dibuka dari perangkat mana pun.</p></header>
 <nav>
   <button data-tab="kelas" class="on">Kelas</button>
-  <button data-tab="murid">Murid</button>
+  <button data-tab="murid">Jamaah</button>
   <button data-tab="absensi">Absensi</button>
   <button data-tab="rekap">Rekap</button>
   <button data-tab="atur">Pengaturan</button>
@@ -75,20 +75,21 @@
 
   <section id="tab-murid" hidden>
     <div class="card"><h2>Kelas</h2><select id="muridClass"></select></div>
-    <div class="card"><h2>Tambah Murid</h2>
-      <div class="row"><input id="stuName" placeholder="Nama murid"><input id="stuNis" placeholder="NIS (opsional)"></div>
-      <div style="height:8px"></div><button class="btn" id="addStu">Tambah Murid</button>
+    <div class="card"><h2>Tambah Jamaah</h2>
+      <div class="row"><input id="stuName" placeholder="Nama jamaah"><input id="stuNis" placeholder="NIS (opsional)"></div>
+      <div style="height:8px"></div><button class="btn" id="addStu">Tambah Jamaah</button>
       <label>Tambah banyak sekaligus — satu nama per baris (boleh: Nama;NIS)</label>
       <textarea id="bulkNames" placeholder="Andi Pratama;1001&#10;Bunga Sari;1002&#10;Citra Dewi"></textarea>
       <div style="height:8px"></div><button class="btn ghost" id="addBulk">Tambah Massal</button>
     </div>
-    <div class="card"><h2>Daftar Murid</h2><div id="stuList"></div></div>
+    <div class="card"><h2>Daftar Jamaah</h2><div id="stuList"></div></div>
   </section>
 
   <section id="tab-absensi" hidden>
     <div class="card"><h2>Absensi Harian</h2>
       <div class="row"><div><label>Kelas</label><select id="absClass"></select></div>
       <div><label>Tanggal</label><input type="date" id="absDate"></div></div>
+      <label>Kegiatan</label><input id="absKegiatan" placeholder="Nama kegiatan, mis. Pengajian Rutin / Kajian Subuh / Sholat Jumat">
       <div style="height:10px"></div>
       <button class="btn ghost small" id="allHadir">✓ Semua Hadir</button>
       <span id="absStat" style="font-size:13px;color:var(--mut);margin-left:8px"></span>
@@ -123,16 +124,16 @@
       <div class="empty">Sebaiknya export rekap dulu di tab Rekap sebelum reset, kalau datanya masih diperlukan.</div>
     </div>
     <div class="card"><h2>Reset Data Absensi</h2>
-      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>semua catatan absensi</b> (semua kelas, semua tanggal). Daftar kelas dan murid <b>tidak</b> ikut terhapus — cocok untuk memulai semester/periode baru.</p>
+      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>semua catatan absensi</b> (semua kelas, semua tanggal). Daftar kelas dan jamaah <b>tidak</b> ikut terhapus — cocok untuk memulai semester/periode baru.</p>
       <button class="btn danger" id="resetAbs">🗑 Reset Data Absensi</button>
     </div>
     <div class="card" style="border-color:#f3c2c2"><h2>Kembali ke Pengaturan Awal</h2>
-      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>seluruh data</b>: semua kelas, semua murid, dan semua absensi. Aplikasi kembali kosong seperti pertama kali dibuat. Tindakan ini <b>tidak bisa dibatalkan</b>.</p>
+      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>seluruh data</b>: semua kelas, semua jamaah, dan semua absensi. Aplikasi kembali kosong seperti pertama kali dibuat. Tindakan ini <b>tidak bisa dibatalkan</b>.</p>
       <button class="btn danger" id="resetAll" style="background:#dc2626;color:#fff;border-color:#dc2626">⚠ Reset Total — Hapus Semua Data</button>
     </div>
   </section>
 </main>
-<footer>Absensi Murid — data tersimpan terpusat di database online. Siapa pun yang punya link ini bisa membuka &amp; mengisi.</footer>
+<footer>Absensi Jamaah — data tersimpan terpusat di database online. Siapa pun yang punya link ini bisa membuka &amp; mengisi.</footer>
 
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script>
@@ -168,7 +169,7 @@ $("addClass").onclick = async () => { const n=$("newClass").value.trim(); if(!n)
 async function renameClass(id){ const c=classes.find(x=>x.id===id); const n=prompt("Nama kelas baru:", c.name); if(!n||!n.trim()) return;
   try{ await api("classes?id=eq."+id,{method:"PATCH",body:JSON.stringify({name:n.trim()})}); await loadClasses(); msg("Nama kelas diganti.",1);}catch(e){ msg(e.message);} }
 async function delClass(id){ const c=classes.find(x=>x.id===id);
-  if(!confirm(`Hapus kelas "${c.name}" beserta semua murid & absensinya?`)) return;
+  if(!confirm(`Hapus kelas "${c.name}" beserta semua jamaah & absensinya?`)) return;
   try{ await api("classes?id=eq."+id,{method:"DELETE"}); delete studentsCache[id]; await loadClasses(); msg("Kelas dihapus.",1);}catch(e){ msg(e.message);} }
 
 /* ---------- Murid ---------- */
@@ -179,27 +180,29 @@ async function loadStudents(classId){
   $("stuList").innerHTML = st.length ? st.map(s =>
     `<div class="item"><div class="nm">${esc(s.name)}<div class="sub">${s.nis? "NIS "+esc(s.nis) : ""}</div></div>
      <button class="btn danger small" onclick="delStudent('${s.id}')">Hapus</button></div>`).join("")
-    : `<div class="empty">Belum ada murid di kelas ini.</div>`;
+    : `<div class="empty">Belum ada jamaah di kelas ini.</div>`;
   return st;
 }
 $("muridClass").onchange = () => loadStudents($("muridClass").value);
 $("addStu").onclick = async () => { const cid=$("muridClass").value; const n=$("stuName").value.trim(); if(!cid||!n) return;
   try{ await api("students",{method:"POST",body:JSON.stringify({class_id:cid,name:n,nis:$("stuNis").value.trim()||null})});
-  $("stuName").value=""; $("stuNis").value=""; await loadStudents(cid); msg("Murid ditambahkan.",1);}catch(e){ msg(e.message);} };
+  $("stuName").value=""; $("stuNis").value=""; await loadStudents(cid); msg("Jamaah ditambahkan.",1);}catch(e){ msg(e.message);} };
 $("addBulk").onclick = async () => { const cid=$("muridClass").value; if(!cid) return;
   const rows = $("bulkNames").value.split("\n").map(l=>l.trim()).filter(Boolean).map(l=>{ const [n,nis]=l.split(";"); return {class_id:cid,name:n.trim(),nis:(nis||"").trim()||null}; });
   if(!rows.length) return;
-  try{ await api("students",{method:"POST",body:JSON.stringify(rows)}); $("bulkNames").value=""; await loadStudents(cid); msg(rows.length+" murid ditambahkan.",1);}catch(e){ msg(e.message);} };
-async function delStudent(id){ if(!confirm("Hapus murid ini beserta riwayat absensinya?")) return;
-  try{ await api("students?id=eq."+id,{method:"DELETE"}); await loadStudents($("muridClass").value); msg("Murid dihapus.",1);}catch(e){ msg(e.message);} }
+  try{ await api("students",{method:"POST",body:JSON.stringify(rows)}); $("bulkNames").value=""; await loadStudents(cid); msg(rows.length+" jamaah ditambahkan.",1);}catch(e){ msg(e.message);} };
+async function delStudent(id){ if(!confirm("Hapus jamaah ini beserta riwayat absensinya?")) return;
+  try{ await api("students?id=eq."+id,{method:"DELETE"}); await loadStudents($("muridClass").value); msg("Jamaah dihapus.",1);}catch(e){ msg(e.message);} }
 
 /* ---------- Absensi ---------- */
 async function loadAbsensi(){
   const cid=$("absClass").value, date=$("absDate").value;
   absState={};
   if(!cid||!date){ $("absList").innerHTML=`<div class="empty">Pilih kelas dulu.</div>`; $("saveAbs").disabled=true; return; }
+  try{ const ss = await api(`sessions?class_id=eq.${cid}&date=eq.${date}&select=*`);
+    $("absKegiatan").value = (ss && ss[0] && ss[0].kegiatan) || ""; }catch(e){ $("absKegiatan").value=""; }
   const st = studentsCache[cid] || await (async()=>{ const s=await api(`students?class_id=eq.${cid}&select=*&order=name.asc`); studentsCache[cid]=s; return s; })();
-  if(!st.length){ $("absList").innerHTML=`<div class="empty">Belum ada murid di kelas ini — tambah dulu di tab Murid.</div>`; $("saveAbs").disabled=true; return; }
+  if(!st.length){ $("absList").innerHTML=`<div class="empty">Belum ada jamaah di kelas ini — tambah dulu di tab Jamaah.</div>`; $("saveAbs").disabled=true; return; }
   const ids = st.map(s=>s.id).join(",");
   const recs = await api(`attendance?student_id=in.(${ids})&date=eq.${date}&select=*`);
   recs.forEach(r => absState[r.student_id]={status:r.status, note:r.note||""});
@@ -220,9 +223,10 @@ function setStatus(id, v){ absState[id].status=v; loadAbsRenderOnly(); }
 function loadAbsRenderOnly(){ const cid=$("absClass").value; renderAbs(studentsCache[cid]||[]); }
 $("allHadir").onclick = () => { Object.keys(absState).forEach(k=>absState[k].status="hadir"); loadAbsRenderOnly(); };
 $("absClass").onchange = loadAbsensi; $("absDate").onchange = loadAbsensi;
-$("saveAbs").onclick = async () => { const date=$("absDate").value;
+$("saveAbs").onclick = async () => { const date=$("absDate").value, cid=$("absClass").value;
   const rows = Object.entries(absState).map(([sid,a])=>({student_id:sid,date,status:a.status,note:(a.status==="izin"||a.status==="sakit")? (a.note||null) : null}));
   try{ await api("attendance?on_conflict=student_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify(rows)});
+  try{ await api("sessions?on_conflict=class_id,date",{method:"POST",headers:{...H,Prefer:"resolution=merge-duplicates"},body:JSON.stringify({class_id:cid,date,kegiatan:$("absKegiatan").value.trim()||null})}); }catch(e){}
   msg("Absensi tanggal "+date+" tersimpan.",1);}catch(e){ msg(e.message);} };
 
 /* ---------- Rekap ---------- */
@@ -231,16 +235,19 @@ $("loadRecap").onclick = async () => {
   if(!cid||!from||!to){ msg("Pilih kelas dan rentang tanggal dulu."); return; }
   try{
     const st = studentsCache[cid] || await (async()=>{ const s=await api(`students?class_id=eq.${cid}&select=*&order=name.asc`); studentsCache[cid]=s; return s; })();
-    if(!st.length){ msg("Kelas ini belum punya murid."); return; }
+    if(!st.length){ msg("Kelas ini belum punya jamaah."); return; }
     const ids = st.map(s=>s.id).join(",");
     const recs = await api(`attendance?student_id=in.(${ids})&date=gte.${from}&date=lte.${to}&select=*&order=date.asc`);
-    recapData = {st, recs, from, to, className:(classes.find(c=>c.id===cid)||{}).name||""};
+    let kegMap = {};
+    try{ const ss = await api(`sessions?class_id=eq.${cid}&date=gte.${from}&date=lte.${to}&select=*`);
+      (ss||[]).forEach(s2 => kegMap[s2.date] = s2.kegiatan || ""); }catch(e){}
+    recapData = {st, recs, from, to, className:(classes.find(c=>c.id===cid)||{}).name||"", kegMap};
     const per = {}; st.forEach(s=>per[s.id]={hadir:0,izin:0,sakit:0,alpa:0});
     recs.forEach(r=>{ if(per[r.student_id]) per[r.student_id][r.status]++; });
     const days = new Set(recs.map(r=>r.date)).size;
     const tot = {hadir:0,izin:0,sakit:0,alpa:0}; Object.values(per).forEach(p=>STATUSES.forEach(([v])=>tot[v]+=p[v]));
     $("recapStat").innerHTML = `<div>Hari tercatat<br><b>${days}</b></div><div>Hadir<br><b>${tot.hadir}</b></div><div>Izin<br><b>${tot.izin}</b></div><div>Sakit<br><b>${tot.sakit}</b></div><div>Alpa<br><b>${tot.alpa}</b></div>`;
-    $("recapTable").innerHTML = `<tr><th>Murid</th><th>Hadir</th><th>Izin</th><th>Sakit</th><th>Alpa</th><th>% Hadir</th></tr>` +
+    $("recapTable").innerHTML = `<tr><th>Jamaah</th><th>Hadir</th><th>Izin</th><th>Sakit</th><th>Alpa</th><th>% Hadir</th></tr>` +
       st.map(s=>{ const p=per[s.id]; const t=p.hadir+p.izin+p.sakit+p.alpa; const pct=t? Math.round(p.hadir/t*100):0;
         return `<tr><td>${esc(s.name)}</td><td>${p.hadir}</td><td>${p.izin}</td><td>${p.sakit}</td><td>${p.alpa}</td><td>${pct}%</td></tr>`; }).join("");
     $("recapCard").hidden=false;
@@ -252,9 +259,10 @@ $("expRecap").onclick = () => { if(!recapData) return; const {st,recs,from,to,cl
   let csv="Nama;NIS;Hadir;Izin;Sakit;Alpa;Persen Hadir\n";
   st.forEach(s=>{ const p=per[s.id]; const t=p.hadir+p.izin+p.sakit+p.alpa; csv+=`${s.name};${s.nis||""};${p.hadir};${p.izin};${p.sakit};${p.alpa};${t?Math.round(p.hadir/t*100):0}%\n`; });
   dl(`rekap_${className}_${from}_${to}.csv`, csv); };
-$("expMatrix").onclick = () => { if(!recapData) return; const {st,recs,from,to,className}=recapData;
+$("expMatrix").onclick = () => { if(!recapData) return; const {st,recs,from,to,className,kegMap}=recapData;
   const dates=[...new Set(recs.map(r=>r.date))].sort(); const map={}; recs.forEach(r=>map[r.student_id+"|"+r.date]=r.status[0].toUpperCase());
   let csv="Nama;NIS;"+dates.join(";")+"\n";
+  csv+="Kegiatan;;"+dates.map(d=>String((kegMap||{})[d]||"").replace(/;/g,",")).join(";")+"\n";
   st.forEach(s=>{ csv+=`${s.name};${s.nis||""};`+dates.map(d=>map[s.id+"|"+d]||"-").join(";")+"\n"; });
   dl(`matriks_${className}_${from}_${to}.csv`, csv); };
 function fmtD(d){ const [y,m,dd]=d.split("-"); return `${dd}/${m}/${y}`; }
@@ -290,7 +298,7 @@ $("expExcel").onclick = async () => { if(!recapData) return;
   /* --- Sheet Rekap --- */
   const ws1 = wb.addWorksheet("Rekap");
   ws1.columns=[{width:5},{width:28},{width:13},{width:8},{width:8},{width:8},{width:8},{width:8},{width:10}];
-  titleBlock(ws1,"I","REKAP KEHADIRAN MURID");
+  titleBlock(ws1,"I","REKAP KEHADIRAN JAMAAH");
   ws1.getRow(5).values=["No","Nama","NIS","Hadir","Izin","Sakit","Alpa","Total","% Hadir"];
   headerRow(ws1,5);
   rows.forEach((r,i)=>{
@@ -312,6 +320,9 @@ $("expExcel").onclick = async () => { if(!recapData) return;
   ws2.mergeCells(`A4:${lastCol}4`); ws2.getCell("A4").value="Keterangan: H = Hadir • I = Izin • S = Sakit • A = Alpa • - = belum dicatat"; ws2.getCell("A4").alignment={horizontal:"center"}; ws2.getCell("A4").font={italic:true,size:10,color:{argb:"FF67756B"}};
   ws2.getRow(6).values=["No","Nama","NIS",...dates.map(fmtD)];
   headerRow(ws2,6);
+  const krow=ws2.getRow(7);
+  krow.values=["","Kegiatan","",...dates.map(d=>(recapData.kegMap||{})[d]||"")];
+  krow.eachCell(c=>{ c.border=allBorder; c.alignment=ctr; c.font={italic:true,size:10}; c.fill={type:"pattern",pattern:"solid",fgColor:{argb:LIGHT}}; });
   const LCOL={H:"FF1D7A4F",I:"FFB7791F",S:"FF2563EB",A:"FFDC2626"};
   recapData.st.forEach((s,i)=>{
     const row=ws2.addRow([i+1,s.name,s.nis||"",...dates.map(d=>map[s.id+"|"+d]||"-")]);
@@ -344,7 +355,7 @@ $("expPdf").onclick = () => { if(!recapData) return;
   th,td{border:1px solid #999;padding:5px 6px;text-align:center}th{background:#e8f0e9}td.l,th.l{text-align:left}
   tfoot td{font-weight:bold;background:#f2f2f2}.ttd{margin-top:36px;width:220px;margin-left:auto;text-align:center;font-size:13px}
   @media print{body{margin:10px}@page{size:landscape;margin:12mm}}</style></head><body>
-  <h1>Rekap Kehadiran Murid</h1>
+  <h1>Rekap Kehadiran Jamaah</h1>
   <div class="sub">Kelas: <b>${esc(className)}</b> &nbsp;•&nbsp; Periode: ${fmtD(from)} s/d ${fmtD(to)}</div>
   <table><thead><tr><th>No</th><th class="l">Nama</th><th>NIS</th><th>Hadir</th><th>Izin</th><th>Sakit</th><th>Alpa</th><th>Total</th><th>% Hadir</th></tr></thead>
   <tbody>${rows.map(r=>`<tr><td>${r.no}</td><td class="l">${esc(r.name)}</td><td>${esc(r.nis)}</td><td>${r.hadir}</td><td>${r.izin}</td><td>${r.sakit}</td><td>${r.alpa}</td><td>${r.total}</td><td>${r.pct}%</td></tr>`).join("")}</tbody>
@@ -352,7 +363,7 @@ $("expPdf").onclick = () => { if(!recapData) return;
   <h2>Matriks Harian</h2>
   <div class="sub">H = Hadir • I = Izin • S = Sakit • A = Alpa • - = belum dicatat</div>
   <table><thead><tr><th>No</th><th class="l">Nama</th>${dates.map(d=>`<th>${fmtD(d)}</th>`).join("")}</tr></thead>
-  <tbody>${recapData.st.map((s,i)=>`<tr><td>${i+1}</td><td class="l">${esc(s.name)}</td>${dates.map(d=>`<td>${map[s.id+"|"+d]||"-"}</td>`).join("")}</tr>`).join("")}</tbody></table>
+  <tbody><tr><td></td><td class="l"><b>Kegiatan</b></td>${dates.map(d=>`<td><i>${esc((recapData.kegMap||{})[d]||"")}</i></td>`).join("")}</tr>${recapData.st.map((s,i)=>`<tr><td>${i+1}</td><td class="l">${esc(s.name)}</td>${dates.map(d=>`<td>${map[s.id+"|"+d]||"-"}</td>`).join("")}</tr>`).join("")}</tbody></table>
   <div class="ttd"><p>Dicetak tanggal ${tglCetak}</p><p>Guru Kelas,</p><br><br><br><p>( ............................ )</p></div>
   <script>window.onload=()=>setTimeout(()=>window.print(),300);<\/script></body></html>`);
   w.document.close();
@@ -369,32 +380,34 @@ async function countRows(table){
 async function loadCounts(){
   try{
     const [c,s,a] = await Promise.all([countRows("classes"), countRows("students"), countRows("attendance")]);
-    $("setCounts").innerHTML = `<div>Kelas<br><b>${c}</b></div><div>Murid<br><b>${s}</b></div><div>Catatan absensi<br><b>${a}</b></div>`;
+    $("setCounts").innerHTML = `<div>Kelas<br><b>${c}</b></div><div>Jamaah<br><b>${s}</b></div><div>Catatan absensi<br><b>${a}</b></div>`;
   }catch(e){ $("setCounts").innerHTML = `<div>Gagal memuat jumlah data.</div>`; }
 }
 $("resetAbs").onclick = async () => {
   const a = await countRows("attendance").catch(()=>0);
   if(!a){ msg("Belum ada data absensi yang bisa direset."); return; }
-  if(!confirm(`Hapus SEMUA catatan absensi (${a} catatan, semua kelas & tanggal)?\n\nDaftar kelas dan murid tetap aman. Tindakan ini tidak bisa dibatalkan.`)) return;
+  if(!confirm(`Hapus SEMUA catatan absensi (${a} catatan, semua kelas & tanggal)?\n\nDaftar kelas dan jamaah tetap aman. Tindakan ini tidak bisa dibatalkan.`)) return;
   if(!confirm("Sekali lagi — yakin hapus semua catatan absensi?")) return;
   try{
     await api("attendance?"+ALL, {method:"DELETE"});
+    try{ await api("sessions?"+ALL, {method:"DELETE"}); }catch(e){}
     recapData = null; $("recapCard").hidden = true;
     await loadCounts();
-    msg("Semua data absensi sudah direset. Kelas & murid tetap ada.", 1);
+    msg("Semua data absensi sudah direset. Kelas & jamaah tetap ada.", 1);
   }catch(e){ msg(e.message); }
 };
 $("resetAll").onclick = async () => {
-  if(!confirm("Reset TOTAL akan menghapus semua kelas, murid, dan absensi — aplikasi kembali kosong seperti awal.\n\nYakin lanjut?")) return;
+  if(!confirm("Reset TOTAL akan menghapus semua kelas, jamaah, dan absensi — aplikasi kembali kosong seperti awal.\n\nYakin lanjut?")) return;
   const t = prompt('Ketik RESET (huruf besar semua) untuk konfirmasi terakhir:');
   if(t !== "RESET"){ if(t !== null) msg("Reset dibatalkan — ketikan tidak cocok."); return; }
   try{
     await api("attendance?"+ALL, {method:"DELETE"});
+    try{ await api("sessions?"+ALL, {method:"DELETE"}); }catch(e){}
     await api("students?"+ALL, {method:"DELETE"});
     await api("classes?"+ALL, {method:"DELETE"});
     studentsCache = {}; absState = {}; recapData = null; $("recapCard").hidden = true;
     await loadClasses(); await loadCounts();
-    msg("Reset total selesai. Aplikasi kembali ke pengaturan awal — belum ada kelas & murid.", 1);
+    msg("Reset total selesai. Aplikasi kembali ke pengaturan awal — belum ada kelas & jamaah.", 1);
   }catch(e){ msg(e.message); }
 };
 
