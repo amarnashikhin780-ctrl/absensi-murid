@@ -61,6 +61,7 @@
   <button data-tab="murid">Murid</button>
   <button data-tab="absensi">Absensi</button>
   <button data-tab="rekap">Rekap</button>
+  <button data-tab="atur">Pengaturan</button>
 </nav>
 <main>
   <div id="msg" class="msg"></div>
@@ -110,6 +111,21 @@
       <div style="height:10px"></div>
       <div class="row"><button class="btn ghost" id="expRecap">⬇ Export Rekap (CSV)</button>
       <button class="btn ghost" id="expMatrix">⬇ Export Matriks Harian (CSV)</button></div>
+    </div>
+  </section>
+
+  <section id="tab-atur" hidden>
+    <div class="card"><h2>Data Saat Ini</h2>
+      <div class="stat" id="setCounts"><div>Memuat…</div></div>
+      <div class="empty">Sebaiknya export rekap dulu di tab Rekap sebelum reset, kalau datanya masih diperlukan.</div>
+    </div>
+    <div class="card"><h2>Reset Data Absensi</h2>
+      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>semua catatan absensi</b> (semua kelas, semua tanggal). Daftar kelas dan murid <b>tidak</b> ikut terhapus — cocok untuk memulai semester/periode baru.</p>
+      <button class="btn danger" id="resetAbs">🗑 Reset Data Absensi</button>
+    </div>
+    <div class="card" style="border-color:#f3c2c2"><h2>Kembali ke Pengaturan Awal</h2>
+      <p style="font-size:14px;margin-bottom:10px">Menghapus <b>seluruh data</b>: semua kelas, semua murid, dan semua absensi. Aplikasi kembali kosong seperti pertama kali dibuat. Tindakan ini <b>tidak bisa dibatalkan</b>.</p>
+      <button class="btn danger" id="resetAll" style="background:#dc2626;color:#fff;border-color:#dc2626">⚠ Reset Total — Hapus Semua Data</button>
     </div>
   </section>
 </main>
@@ -238,12 +254,53 @@ $("expMatrix").onclick = () => { if(!recapData) return; const {st,recs,from,to,c
   st.forEach(s=>{ csv+=`${s.name};${s.nis||""};`+dates.map(d=>map[s.id+"|"+d]||"-").join(";")+"\n"; });
   dl(`matriks_${className}_${from}_${to}.csv`, csv); };
 
+/* ---------- Pengaturan / Reset ---------- */
+const ALL = "id=neq.00000000-0000-0000-0000-000000000000";
+async function countRows(table){
+  const r = await fetch(SUPABASE_URL + "/rest/v1/" + table + "?select=id", {method:"HEAD", headers:{...H, Prefer:"count=exact"}});
+  const cr = r.headers.get("content-range") || "";
+  const n = parseInt((cr.split("/")[1] || "0"), 10);
+  return isNaN(n) ? 0 : n;
+}
+async function loadCounts(){
+  try{
+    const [c,s,a] = await Promise.all([countRows("classes"), countRows("students"), countRows("attendance")]);
+    $("setCounts").innerHTML = `<div>Kelas<br><b>${c}</b></div><div>Murid<br><b>${s}</b></div><div>Catatan absensi<br><b>${a}</b></div>`;
+  }catch(e){ $("setCounts").innerHTML = `<div>Gagal memuat jumlah data.</div>`; }
+}
+$("resetAbs").onclick = async () => {
+  const a = await countRows("attendance").catch(()=>0);
+  if(!a){ msg("Belum ada data absensi yang bisa direset."); return; }
+  if(!confirm(`Hapus SEMUA catatan absensi (${a} catatan, semua kelas & tanggal)?\n\nDaftar kelas dan murid tetap aman. Tindakan ini tidak bisa dibatalkan.`)) return;
+  if(!confirm("Sekali lagi — yakin hapus semua catatan absensi?")) return;
+  try{
+    await api("attendance?"+ALL, {method:"DELETE"});
+    recapData = null; $("recapCard").hidden = true;
+    await loadCounts();
+    msg("Semua data absensi sudah direset. Kelas & murid tetap ada.", 1);
+  }catch(e){ msg(e.message); }
+};
+$("resetAll").onclick = async () => {
+  if(!confirm("Reset TOTAL akan menghapus semua kelas, murid, dan absensi — aplikasi kembali kosong seperti awal.\n\nYakin lanjut?")) return;
+  const t = prompt('Ketik RESET (huruf besar semua) untuk konfirmasi terakhir:');
+  if(t !== "RESET"){ if(t !== null) msg("Reset dibatalkan — ketikan tidak cocok."); return; }
+  try{
+    await api("attendance?"+ALL, {method:"DELETE"});
+    await api("students?"+ALL, {method:"DELETE"});
+    await api("classes?"+ALL, {method:"DELETE"});
+    studentsCache = {}; absState = {}; recapData = null; $("recapCard").hidden = true;
+    await loadClasses(); await loadCounts();
+    msg("Reset total selesai. Aplikasi kembali ke pengaturan awal — belum ada kelas & murid.", 1);
+  }catch(e){ msg(e.message); }
+};
+
 /* ---------- Tabs & init ---------- */
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x=>x.classList.remove("on")); b.classList.add("on");
-  ["kelas","murid","absensi","rekap"].forEach(t => $("tab-"+t).hidden = t!==b.dataset.tab);
+  ["kelas","murid","absensi","rekap","atur"].forEach(t => $("tab-"+t).hidden = t!==b.dataset.tab);
   if(b.dataset.tab==="murid") loadStudents($("muridClass").value);
   if(b.dataset.tab==="absensi") loadAbsensi();
+  if(b.dataset.tab==="atur") loadCounts();
 });
 (async () => {
   if(SUPABASE_URL.includes("__")){ msg("Aplikasi belum terhubung ke database (konfigurasi belum diisi)."); return; }
